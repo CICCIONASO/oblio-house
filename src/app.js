@@ -2,7 +2,7 @@
 'use strict';
 
 /* ===================== PURE ===================== */
-var APP_V='0.26.0';
+var APP_V='0.27.0';
 var MODI={'501':'501','301':'301','orologio':'Giro dell’orologio'};
 /* votiMax: come si vota, 3 = podio (1°, 2°, 3°), 1 = un voto solo (fino alla 0.10 si poteva scegliere da 1 a 5); graffiGiorni: dopo quanti giorni un graffio è «vecchio» */
 var CFG0={voteCut:6,selfVote:true,puliziaGiorni:14,votiMax:3,graffiGiorni:30};
@@ -4798,8 +4798,10 @@ function meseArgomento(tipo){
       x.pz?[h('dt',null,'Ha preso'),h('dd',null,x.pz+(x.pz===1?' pezzo':' pezzi')+(x.preferito?', soprattutto '+x.preferito.n+' ('+x.preferito.q+')':''))]:null,
       x.tab?[h('dt',null,'Sul ticket'),h('dd',null,eur(x.tab))]:null,
       x.rifiuti||x.pulizie?[h('dt',null,'Faccende'),h('dd',null,[x.rifiuti?'rifiuti '+x.rifiuti+(x.rifiuti===1?' volta':' volte'):'',x.pulizie?'pulizie '+x.pulizie:''].filter(Boolean).join(' · '))]:null];
-    return h('section',{class:'cartella scheda-mese'},
-      h('div',{class:'cart-h'},h('span',{class:'linea'},ava(id,'sm'),h('h3',{class:'nome'},pName(id))),tipo==='bar'?h('span',{class:'importo'},eur(x.eur)):null),
+    // si tocca e apre la scheda della persona (dalla 0.27.0)
+    return h('section',{class:'cartella scheda-mese tocca',role:'button',tabindex:'0','data-k':'mese-chi-'+id,'aria-label':'Scheda di '+pName(id),
+        onclick:function(){apriPersona(id);},onkeydown:function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();apriPersona(id);}}},
+      h('div',{class:'cart-h'},h('span',{class:'linea'},ava(id,'sm'),h('h3',{class:'nome'},pName(id))),h('span',{class:'linea'},tipo==='bar'?h('span',{class:'importo'},eur(x.eur)):null,ic('avanti',16))),
       h('dl',{class:'scheda'},righe));
   }));
   out.push(schede.righe,schede.tasto);
@@ -5033,8 +5035,8 @@ function linguette(k,voci,att,scegli){
 /* Classifiche divise per argomento: Triage, Bar, Freccette, Albo (medaglie e albo d'oro) */
 var LINGUETTE_CL=[['triage','Triage'],['bar','Bar'],['freccette','Freccette'],['albo','Albo']];
 function vClassifiche(){
-  // l'ospite non vede la linguetta Bar (consumi e ticket di tutti, in euro)
-  var voci=ospite()?LINGUETTE_CL.filter(function(x){return x[0]!=='bar';}):LINGUETTE_CL;
+  // dalla 0.27.0 anche l'ospite vede la linguetta Bar (scelta di Ciccio, 20/12/2026)
+  var voci=LINGUETTE_CL;
   var t=voci.some(function(x){return x[0]===UI.cl;})?UI.cl:'triage';
   var out=[UI.sub?indietro():null,h('h2',{class:'titolo'},'Classifiche'),
     linguette('cl',voci,t,function(v){UI.cl=v;render();window.scrollTo(0,0);})];

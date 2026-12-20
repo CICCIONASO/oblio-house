@@ -968,6 +968,37 @@ const fail = (m) => {
     }
   }
 
+  // scheda di una persona (0.27): tocco su un nome nelle classifiche e nel mese in numeri
+  {
+    await page.click('[data-k="cl-bar"]');
+    await page.click('section:has(h3:text("Consumi")) .classifica li:first-child .cl-tasto');
+    await page.waitForTimeout(80);
+    const sc = await text('#view');
+    if (!/PESCE/i.test(await text('.titolo-p'))) fail('scheda persona: atteso PESCE, trovato ' + (await text('.titolo-p')));
+    for (const t of ['Presenze', 'Triage', 'Bar', 'Cosa prende'])
+      if (!new RegExp(t, 'i').test(sc)) fail('scheda persona: manca «' + t + '»');
+    if (!/1° Consumi/.test(sc)) fail('scheda persona: manca il posto in classifica «1° Consumi»');
+    if ((await page.$$('.grafico svg')).length < 3) fail('scheda persona: mancano i grafici');
+    await overflow('scheda persona');
+    await shot('25b-scheda-persona', true);
+    if (!/Classifiche/.test(await text('.indietro'))) fail('scheda persona: il tasto indietro deve dire Classifiche');
+    await page.click('.indietro');
+    await page.waitForTimeout(80);
+    if (!(await page.$('[data-k="cl-bar"]'))) fail('scheda persona: indietro non torna alle Classifiche');
+    if (!/Ludoteca/.test(await text('.indietro'))) fail('dopo la scheda, il tasto indietro delle classifiche deve tornare alla Ludoteca');
+    const mc = await page.$('[data-k^="mese-chi-"]');
+    if (!mc) fail('mese in numeri: schede da toccare assenti');
+    else {
+      const chi = await mc.textContent();
+      await mc.click();
+      await page.waitForTimeout(80);
+      const nome = await text('.titolo-p');
+      if (!nome || chi.indexOf(nome) < 0) fail('mese in numeri: il tocco non apre la scheda giusta (' + nome + ')');
+      await page.click('.indietro');
+      await page.waitForTimeout(80);
+    }
+  }
+
   // Backup: scarica, poi controlla che contenga voti e partite
   await tab('Altro');
   await page.click('[data-k="apri-backup"]');
@@ -1798,7 +1829,7 @@ const fail = (m) => {
     await shot('43-ospite-ludoteca', false, g);
     await g.click('.tab:has-text("Classifiche")');
     await g.waitForSelector('[data-k="cl-triage"]');
-    if (await g.$('[data-k="cl-bar"]')) fail('ospite: vede la linguetta Bar');
+    if (!(await g.$('[data-k="cl-bar"]'))) fail('ospite: dalla 0.27 deve vedere la linguetta Bar');
     await shot('44-ospite-classifiche', false, g);
     await g.goto(base + '#farmacia');
     await g.reload(); // cambiare solo il # non ricarica la pagina

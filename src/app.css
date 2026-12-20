@@ -676,3 +676,5 @@ button:active:not(:disabled){filter:brightness(1.15)}
 .tt-barra{display:flex;height:8px;margin-top:4px;border-radius:99px;background:#E3E8EE;overflow:hidden}
 .tt-barra .vinte{background:var(--ok)}
 .tt-barra .perse{background:var(--rosso);margin-left:auto}
+.scheda-mese.tocca{cursor:pointer}
+.scheda-mese.tocca .cart-h svg{flex:none;color:var(--grigio)}

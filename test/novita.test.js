@@ -6,7 +6,7 @@ const pure = require('./pure.js');
 const A =
   pure(`{seedState,normState,derive,previsione,graffiVecchi,prezzoAl,cambiaPrezzo,statoQuote,quoteArretrate,totArretrato,scadenzaQuota,dividiQuota,meseDopo,
   candidatiVoto,sintomiPer,metiVoto,voteSummary,sintomiDi,serateChiuse,statMese,recordFreccette,medaglie,MEDAGLIE,alboOro,
-  prossimiCompleanni,normNato,spiegaVerifica,normCfg,impronta,VOTI_DAL,CFG0,serata,ymd,canon,normEnt,inPer,statRe,ordineProdotti,ordInFondo,spostaOrdine}`);
+  prossimiCompleanni,normNato,spiegaVerifica,normCfg,impronta,VOTI_DAL,CFG0,serata,ymd,canon,normEnt,inPer,statRe,ordineProdotti,ordInFondo,spostaOrdine,statPersona,piuAlti}`);
 
 const DAY = 864e5;
 const T0 = Date.parse('2026-11-02T20:00:00+01:00'); // lunedì 2 novembre 2026, sera
@@ -260,6 +260,35 @@ const T0 = Date.parse('2026-11-02T20:00:00+01:00'); // lunedì 2 novembre 2026, 
   assert.strictEqual(st.per.pj.vinte, 2);
   assert.strictEqual(st.per.pesce.gare, 2);
   assert.strictEqual(st.per.ciccio.rifiuti, 1);
+  // scheda di una persona (0.27.0): stessi conti delle classifiche, per una persona sola
+  const pe = A.statPersona(N, 'pesce', 'sempre', ok, cut);
+  assert.strictEqual(pe.eur, 12000);
+  assert.strictEqual(pe.pz, 120);
+  assert.deepStrictEqual(A.piuAlti(pe.prod, 5), [['Birra', 120]]);
+  assert.strictEqual(pe.punti, 3, 'come «Il più votato»: 2 il 14, 1 il 15');
+  assert.strictEqual(pe.punti, A.statRe(N, 'sempre', ok).by.pesce.voti);
+  assert.strictEqual(pe.rossi, 1);
+  assert.deepStrictEqual(pe.pos, [1, 1, 0], '14: primo; 15: secondo a pari punti con CHICCO');
+  assert.strictEqual(pe.votate, 2);
+  assert.strictEqual(pe.gare, 2);
+  assert.strictEqual(pe.vinte, 0);
+  assert.deepStrictEqual(pe.avv.pj, { g: 2, v: 0, p: 2 });
+  const pj = A.statPersona(N, 'pj', 'sempre', ok, cut);
+  assert.strictEqual(pj.vinte, 2);
+  assert.strictEqual(pj.c180, 2);
+  assert.strictEqual(pj.best, 180);
+  assert.strictEqual(pj.medie.length, 2);
+  assert.ok(pj.medie[0].t < pj.medie[1].t, "medie dalla prima partita all'ultima");
+  assert.deepStrictEqual(pj.avv.pesce, { g: 2, v: 2, p: 0 });
+  assert.strictEqual(pj.punti, 0, 'PJ ha solo votato');
+  assert.ok(pj.serate['2026-10-15'], 'chi vota è presente quella sera');
+  const ci = A.statPersona(N, 'ciccio', 'sempre', ok, cut);
+  assert.strictEqual(ci.rifiuti, 1);
+  assert.deepStrictEqual(ci.serate, { '2026-10-14': 1 });
+  assert.strictEqual(ci.nSerate, 1);
+  // il periodo conta: a novembre PESCE non ha fatto niente
+  assert.strictEqual(A.statPersona(N, 'pesce', 'mese', ok, cut).nSerate, 0);
+  assert.strictEqual(A.statPersona(N, 'pesce', 'scorso', ok, cut).punti, 3);
   assert.strictEqual(st.tot.partite, 2);
   assert.strictEqual(st.tot.nSerate, 12);
   assert.strictEqual(st.per.conti.nSerate, 2, 'le 2 di notte contano per la sera prima');
