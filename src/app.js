@@ -775,7 +775,7 @@ function statMese(S,ym,cut,openKey){
 /* scheda di una persona (dalla 0.27.0): tutto quello che ha fatto nel periodo, per serata.
    I punti del triage contano solo le serate chiuse, come nella classifica «Il più votato». */
 function statPersona(S,id,per,openKey,cut){
-  var o={serate:{},punti:0,rossi:0,pos:[0,0,0],votate:0,sint:{},daChi:{},aChi:{},eur:0,pz:0,tab:0,prod:{},
+  var o={serate:{},punti:0,rossi:0,pos:[0,0,0],votate:0,sint:{},eur:0,pz:0,tab:0,prod:{},
     gare:0,vinte:0,darts:0,pts:0,best:0,co:0,c180:0,medie:[],avv:{},rifiuti:0,pulizie:0};
   S.moves.forEach(function(m){
     if(!m||m.x||(m.k!=='sale'&&m.k!=='tab')||m.p!==id)return;
@@ -787,14 +787,13 @@ function statPersona(S,id,per,openKey,cut){
   S.votes.forEach(function(v){if(inPer(v.s,per,openKey)&&votoConta(S,v))(g[v.s]=g[v.s]||[]).push(v);});
   Object.keys(g).forEach(function(k){
     var last={};g[k].forEach(function(v){last[v.v]=v;});
-    if(last[id]){o.serate[k]=1;candidatiVoto(last[id]).forEach(function(c,i){if(puntiVoto(last[id],i))o.aChi[c]=(o.aChi[c]||0)+puntiVoto(last[id],i);});}
+    if(last[id])o.serate[k]=1;
     if(k>=openKey)return;
     var sm=voteSummary(g[k]);if(!sm.tally[id])return;
     o.votate++;o.punti+=sm.tally[id];
     if(sm.winners.indexOf(id)>=0)o.rossi++;
     podioSerata(sm).forEach(function(x){if(x.id===id&&x.pos<=3)o.pos[x.pos-1]++;});
     var si=sm.sint[id]||{};Object.keys(si).forEach(function(y){o.sint[y]=(o.sint[y]||0)+si[y];});
-    Object.keys(last).forEach(function(vot){var i=candidatiVoto(last[vot]).indexOf(id),pt=i>=0?puntiVoto(last[vot],i):0;if(pt)o.daChi[vot]=(o.daChi[vot]||0)+pt;});
   });
   S.games.slice().sort(function(a,b){return a.t-b.t;}).forEach(function(gm){
     if(gm.x||gm.ab||(gm.players||[]).indexOf(id)<0)return;
@@ -5174,7 +5173,7 @@ function vPersona(){
   Object.keys(re.by).forEach(function(q){mRe[q]=re.by[q].voti*100+re.by[q].rossi;});
   Object.keys(co).forEach(function(q){mCo[q]=co[q].eur;});
   Object.keys(fr).forEach(function(q){var pc=percFreccette(fr[q]);if(pc>=0)mFr[q]=Math.round(pc*1000)+1;});
-  [['Il più votato',posto(mRe,id)],ospite()?null:['Consumi',posto(mCo,id)],['Freccette',posto(mFr,id)]].forEach(function(z){
+  [['Il più votato',posto(mRe,id)],['Consumi',posto(mCo,id)],['Freccette',posto(mFr,id)]].forEach(function(z){
     if(z&&z[1])posti.push(h('span',{class:'posto'+(z[1].pos===1?' primo':'')},h('b',null,z[1].pos+'°'),' '+z[0]+' ',h('small',null,'su '+z[1].su)));});
   out.push(h('section',{class:'cartella persona-top'},
     h('div',{class:'persona-h'},ava(id,'grande'),h('div',{class:'cresce'},h('h2',{class:'titolo-p'},pName(id)),
@@ -5188,7 +5187,7 @@ function vPersona(){
     graficoBarre(mesi.map(function(m){var n=m.x.nSerate||0;return {l:m.l,v:n,t:String(n)};})),
     h('p',{class:'aiuto'},'Serate al reparto mese per mese: conta chi ha preso qualcosa, ha votato, ha giocato o ha portato giù i rifiuti.')));
   // triage
-  var topS=piuAlti(x.sint,3),daChi=piuAlti(x.daChi,3),aChi=piuAlti(x.aChi,1);
+  var topS=piuAlti(x.sint,3);
   out.push(h('section',{class:'cartella'},
     h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Triage')),
     h('div',{class:'numeri'},numero(String(x.punti),x.punti===1?'punto':'punti'),numero(String(x.rossi),x.rossi===1?'codice rosso':'codici rossi'),numero(x.votate?numIt(x.punti/x.votate,1):'0','punti a serata')),
@@ -5196,11 +5195,9 @@ function vPersona(){
     h('span',{class:'etichetta piccola'},'Punti mese per mese'),
     graficoBarre(mesi.map(function(m){var n=m.x.votiRic||0;return {l:m.l,v:n,t:String(n)};})),
     topS.length?[h('span',{class:'etichetta piccola'},'Sintomi che riceve di più'),barreOriz(topS.map(function(z){return [z[0],z[1],z[1]+(z[1]===1?' volta':' volte')];}))]:null,
-    daChi.length?[h('span',{class:'etichetta piccola'},'Da chi riceve più punti'),h('ul',{class:'righe'},daChi.map(function(z){
-      return h('li',null,h('div',{class:'riga'},ava(z[0],'sm'),h('span',{class:'cresce nome'},pName(z[0])),h('span',{class:'importo'},puntiTxt(z[1]))));}))]:null,
-    aChi.length?h('p',{class:'aiuto'},'Vota soprattutto '+pName(aChi[0][0])+' ('+puntiTxt(aChi[0][1])+').'):null));
-  // bar: l'ospite non vede gli euro degli altri
-  if(!ospite()){
+    null));
+  // bar: lo vede anche l'ospite (scelta di Ciccio, 20/12/2026)
+  {
     var prod=piuAlti(x.prod,5),pg=statPagatori(S,per,k,cut,Date.now())[id],deb=D.debt[id]||0;
     out.push(h('section',{class:'cartella'},
       h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Bar'),deb>0?h('span',{class:'timbro'},'Ticket '+eur(deb)):h('span',{class:'timbro ok'},'Niente ticket')),
