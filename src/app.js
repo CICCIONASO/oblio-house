@@ -2,7 +2,7 @@
 'use strict';
 
 /* ===================== PURE ===================== */
-var APP_V='0.26.0';
+var APP_V='0.27.0';
 var MODI={'501':'501','301':'301','orologio':'Giro dell’orologio'};
 /* votiMax: come si vota, 3 = podio (1°, 2°, 3°), 1 = un voto solo (fino alla 0.10 si poteva scegliere da 1 a 5); graffiGiorni: dopo quanti giorni un graffio è «vecchio» */
 var CFG0={voteCut:6,selfVote:true,puliziaGiorni:14,votiMax:3,graffiGiorni:30};
@@ -771,6 +771,52 @@ function statMese(S,ym,cut,openKey){
   tot.top=top?{n:top,q:tot.prod[top]}:null;
   return {per:o,tot:tot};
 }
+
+/* scheda di una persona (dalla 0.27.0): tutto quello che ha fatto nel periodo, per serata.
+   I punti del triage contano solo le serate chiuse, come nella classifica «Il più votato». */
+function statPersona(S,id,per,openKey,cut){
+  var o={serate:{},punti:0,rossi:0,pos:[0,0,0],votate:0,sint:{},eur:0,pz:0,tab:0,prod:{},
+    gare:0,vinte:0,darts:0,pts:0,best:0,co:0,c180:0,medie:[],avv:{},rifiuti:0,pulizie:0};
+  S.moves.forEach(function(m){
+    if(!m||m.x||(m.k!=='sale'&&m.k!=='tab')||m.p!==id)return;
+    var k=serata(m.t,cut);if(!inPer(k,per,openKey))return;
+    var a=Math.max(0,toInt(m.a));o.eur+=a;if(m.k==='tab')o.tab+=a;o.serate[k]=1;
+    (m.items||[]).forEach(function(it){if(!it)return;var q=Math.max(0,toInt(it.q)),n=it.n||'?';o.pz+=q;o.prod[n]=(o.prod[n]||0)+q;});
+  });
+  var g={};
+  S.votes.forEach(function(v){if(inPer(v.s,per,openKey)&&votoConta(S,v))(g[v.s]=g[v.s]||[]).push(v);});
+  Object.keys(g).forEach(function(k){
+    var last={};g[k].forEach(function(v){last[v.v]=v;});
+    if(last[id])o.serate[k]=1;
+    if(k>=openKey)return;
+    var sm=voteSummary(g[k]);if(!sm.tally[id])return;
+    o.votate++;o.punti+=sm.tally[id];
+    if(sm.winners.indexOf(id)>=0)o.rossi++;
+    podioSerata(sm).forEach(function(x){if(x.id===id&&x.pos<=3)o.pos[x.pos-1]++;});
+    var si=sm.sint[id]||{};Object.keys(si).forEach(function(y){o.sint[y]=(o.sint[y]||0)+si[y];});
+  });
+  S.games.slice().sort(function(a,b){return a.t-b.t;}).forEach(function(gm){
+    if(gm.x||gm.ab||(gm.players||[]).indexOf(id)<0)return;
+    var k=serata(gm.t,cut);if(!inPer(k,per,openKey))return;
+    var st=playDarts(gm);if(!st.win)return;
+    var r=st.R[id];o.serate[k]=1;
+    if(gm.players.length>1){
+      o.gare++;if(st.win===id)o.vinte++;
+      gm.players.forEach(function(q){if(q===id)return;var a=o.avv[q]=o.avv[q]||{g:0,v:0,p:0};a.g++;if(st.win===id)a.v++;else if(st.win===q)a.p++;});
+    }
+    if(st.x01){
+      o.darts+=r.darts;o.pts+=r.pts;if(r.best>o.best)o.best=r.best;if(st.win===id&&r.co>o.co)o.co=r.co;
+      st.turns.forEach(function(t){if(t.p===id&&!t.bust&&t.pts===180)o.c180++;});
+      if(r.darts>=3)o.medie.push({t:gm.t,m:r.pts/r.darts*3});
+    }
+  });
+  S.trash.forEach(function(r){if(inPer(r.s,per,openKey)&&r.p.indexOf(id)>=0){o.rifiuti++;o.serate[r.s]=1;}});
+  S.cleanings.forEach(function(c){if(inPer(serata(c.t,cut),per,openKey)&&c.p.indexOf(id)>=0)o.pulizie++;});
+  o.nSerate=Object.keys(o.serate).length;
+  return o;
+}
+/* le chiavi di un conteggio dalla più alta: [[chiave, n], …] (a pari merito in ordine alfabetico) */
+function piuAlti(m,n){return Object.keys(m).sort(function(a,b){return m[b]-m[a]||(a<b?-1:1);}).slice(0,n).map(function(k){return [k,m[k]];});}
 
 /* ---------- record delle freccette (di sempre; a pari merito resta il primo che l'ha fatto) ---------- */
 function recordFreccette(S){
@@ -4752,8 +4798,10 @@ function meseArgomento(tipo){
       x.pz?[h('dt',null,'Ha preso'),h('dd',null,x.pz+(x.pz===1?' pezzo':' pezzi')+(x.preferito?', soprattutto '+x.preferito.n+' ('+x.preferito.q+')':''))]:null,
       x.tab?[h('dt',null,'Sul ticket'),h('dd',null,eur(x.tab))]:null,
       x.rifiuti||x.pulizie?[h('dt',null,'Faccende'),h('dd',null,[x.rifiuti?'rifiuti '+x.rifiuti+(x.rifiuti===1?' volta':' volte'):'',x.pulizie?'pulizie '+x.pulizie:''].filter(Boolean).join(' · '))]:null];
-    return h('section',{class:'cartella scheda-mese'},
-      h('div',{class:'cart-h'},h('span',{class:'linea'},ava(id,'sm'),h('h3',{class:'nome'},pName(id))),tipo==='bar'?h('span',{class:'importo'},eur(x.eur)):null),
+    // si tocca e apre la scheda della persona (dalla 0.27.0)
+    return h('section',{class:'cartella scheda-mese tocca',role:'button',tabindex:'0','data-k':'mese-chi-'+id,'aria-label':'Scheda di '+pName(id),
+        onclick:function(){apriPersona(id);},onkeydown:function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();apriPersona(id);}}},
+      h('div',{class:'cart-h'},h('span',{class:'linea'},ava(id,'sm'),h('h3',{class:'nome'},pName(id))),h('span',{class:'linea'},tipo==='bar'?h('span',{class:'importo'},eur(x.eur)):null,ic('avanti',16))),
       h('dl',{class:'scheda'},righe));
   }));
   out.push(schede.righe,schede.tasto);
@@ -4954,10 +5002,12 @@ function righeClassifica(items){
   return items.map(function(it,i){
     var key=it.a+'|'+it.b;
     if(key!==prev){rank=i+1;prev=key;}
-    return h('li',{class:rank===1?'primo':null},
+    var max=items[0]&&items[0].a>0?items[0].a:0;
+    return h('li',{class:rank===1?'primo':null},h('button',{type:'button',class:'cl-tasto','data-k':'chi-'+it.id,onclick:function(){apriPersona(it.id);}},
       h('span',{class:'pos'},String(rank)),ava(it.id,'sm'),
-      h('span',{class:'cresce'},h('span',{class:'nome'},pName(it.id),isVisitor(it.id)?h('span',{class:'tag'},'visitatore'):null),it.sub?h('span',{class:'sotto'},it.sub):null),
-      h('span',{class:'importo'+(it.cls?' '+it.cls:'')},it.val));
+      h('span',{class:'cresce'},h('span',{class:'nome'},pName(it.id),isVisitor(it.id)?h('span',{class:'tag'},'visitatore'):null),it.sub?h('span',{class:'sotto'},it.sub):null,
+        max&&it.a>0?h('span',{class:'barra'},h('i',{style:'width:'+Math.max(3,Math.round(it.a/max*100))+'%'})):null),
+      h('span',{class:'importo'+(it.cls?' '+it.cls:'')},it.val),ic('avanti',16)));
   });
 }
 /* classifiche compatte (dalla 0.19.0): si vedono i primi 3, il resto con «Vedi tutti». k = chiave per ricordarsi cosa è aperto */
@@ -4985,8 +5035,8 @@ function linguette(k,voci,att,scegli){
 /* Classifiche divise per argomento: Triage, Bar, Freccette, Albo (medaglie e albo d'oro) */
 var LINGUETTE_CL=[['triage','Triage'],['bar','Bar'],['freccette','Freccette'],['albo','Albo']];
 function vClassifiche(){
-  // l'ospite non vede la linguetta Bar (consumi e ticket di tutti, in euro)
-  var voci=ospite()?LINGUETTE_CL.filter(function(x){return x[0]!=='bar';}):LINGUETTE_CL;
+  // dalla 0.27.0 anche l'ospite vede la linguetta Bar (scelta di Ciccio, 20/12/2026)
+  var voci=LINGUETTE_CL;
   var t=voci.some(function(x){return x[0]===UI.cl;})?UI.cl:'triage';
   var out=[UI.sub?indietro():null,h('h2',{class:'titolo'},'Classifiche'),
     linguette('cl',voci,t,function(v){UI.cl=v;render();window.scrollTo(0,0);})];
@@ -5062,6 +5112,127 @@ function corpoFreccette(){
   ],meseArgomento('freccette'));
 }
 
+/* ---------- scheda di una persona (dalla 0.27.0): si apre toccando un nome nelle Classifiche ---------- */
+function apriPersona(id){tocco();UI.chi=id;UI.daSub=UI.sub==='persona'?UI.daSub:UI.sub;go(UI.tab,'persona');}
+/* grafico a barre in SVG: v = [{l:etichetta, v:numero, t:testo sopra}], l'ultima barra (adesso) in rosa */
+function graficoBarre(v){
+  var W=320,H=132,bt=104,max=0,n=v.length,bw=(W-(n-1)*10)/n,s='';
+  v.forEach(function(x){if(x.v>max)max=x.v;});
+  v.forEach(function(x,i){
+    var hh=max?Math.max(x.v?4:0,Math.round(x.v/max*78)):0,xx=i*(bw+10);
+    s+='<rect class="gb-fondo" x="'+xx.toFixed(1)+'" y="18" width="'+bw.toFixed(1)+'" height="'+(bt-18)+'" rx="6"/>';
+    if(hh)s+='<rect class="'+(i===n-1?'gb-ora':'gb-barra')+'" x="'+xx.toFixed(1)+'" y="'+(bt-hh)+'" width="'+bw.toFixed(1)+'" height="'+hh+'" rx="6"/>';
+    s+='<text class="gb-v" x="'+(xx+bw/2).toFixed(1)+'" y="'+(bt-hh-5)+'">'+(x.v?x.t:'')+'</text>';
+    s+='<text class="gb-l'+(i===n-1?' ora':'')+'" x="'+(xx+bw/2).toFixed(1)+'" y="'+(H-8)+'">'+x.l+'</text>';
+  });
+  var e=h('div',{class:'grafico',role:'img','aria-label':v.map(function(x){return x.l+' '+(x.t||0);}).join(', ')});
+  e.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" width="100%" preserveAspectRatio="xMidYMid meet">'+s+'</svg>';
+  return e;
+}
+/* grafico a linea (media delle freccette partita per partita), con la media di tutte tratteggiata */
+function graficoLinea(v,media){
+  var W=320,H=120,top=12,bot=96,n=v.length,min=Infinity,max=0,s='';
+  v.forEach(function(x){if(x<min)min=x;if(x>max)max=x;});
+  min=Math.max(0,Math.floor((min-5)/10)*10);max=Math.ceil((max+5)/10)*10;
+  var X=function(i){return n>1?8+i*(W-16)/(n-1):W/2;},Y=function(x){return bot-(x-min)/(max-min)*(bot-top);};
+  s+='<line class="gl-asse" x1="0" x2="'+W+'" y1="'+bot+'" y2="'+bot+'"/>';
+  s+='<line class="gl-media" x1="0" x2="'+W+'" y1="'+Y(media).toFixed(1)+'" y2="'+Y(media).toFixed(1)+'"/>';
+  s+='<text class="gl-t" x="2" y="'+(Y(media)-5).toFixed(1)+'">media '+numIt(media,1)+'</text>';
+  s+='<polyline class="gl-linea" points="'+v.map(function(x,i){return X(i).toFixed(1)+','+Y(x).toFixed(1);}).join(' ')+'"/>';
+  v.forEach(function(x,i){s+='<circle class="'+(i===n-1?'gl-ora':'gl-punto')+'" cx="'+X(i).toFixed(1)+'" cy="'+Y(x).toFixed(1)+'" r="'+(i===n-1?5:3.5)+'"/>';});
+  s+='<text class="gb-l gl-s" x="2" y="'+(H-6)+'">prima</text><text class="gb-l ora gl-e" x="'+(W-2)+'" y="'+(H-6)+'">ultima</text>';
+  var e=h('div',{class:'grafico',role:'img','aria-label':'Media partita per partita: '+v.map(function(x){return numIt(x,1);}).join(', ')});
+  e.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" width="100%" preserveAspectRatio="xMidYMid meet">'+s+'</svg>';
+  return e;
+}
+/* barre orizzontali: [[testo, n, testo del valore]] */
+function barreOriz(l){
+  var max=0;l.forEach(function(x){if(x[1]>max)max=x[1];});
+  return h('ul',{class:'barre'},l.map(function(x){
+    return h('li',null,h('span',{class:'nome'},x[0]),h('span',{class:'barra'},h('i',{style:'width:'+Math.max(4,Math.round(x[1]/max*100))+'%'})),h('span',{class:'importo'},x[2]));
+  }));
+}
+/* ultimi 6 mesi (fino a quello in corso) dal «Mese in numeri» */
+function seiMesi(id){
+  var k=openKey(),ym=k.slice(0,7),l=[];
+  for(var i=0;i<6;i++){l.unshift(ym);ym=prevMonth(ym);}
+  return l.map(function(m){return {ym:m,l:MESI[+m.slice(5,7)-1].slice(0,3),x:statMese(S,m,S.cfg.voteCut,k).per[id]||{}};});
+}
+/* la posizione di id in una classifica: «2° su 7» */
+function posto(m,id){
+  var ids=Object.keys(m).filter(function(x){return m[x]>0;});if(!(m[id]>0))return null;
+  var sopra=ids.filter(function(x){return m[x]>m[id];}).length;
+  return {pos:sopra+1,su:ids.length};
+}
+function vPersona(){
+  var id=UI.chi,p=person(id),da=UI.daSub;
+  var torna=h('button',{type:'button',class:'pill viola sm indietro',onclick:function(){go(UI.tab,da);}},ic('indietro',18),'Classifiche');
+  if(!p){UI.chi=null;return vClassifiche();}
+  var k=openKey(),per=UI.per,cut=S.cfg.voteCut,x=statPersona(S,id,per,k,cut),mesi=seiMesi(id),out=[torna];
+  // in cima: faccia, nome, medaglie e i posti in classifica nel periodo
+  var re=statRe(S,per,k),co=statConsumi(S,per,k,cut),fr=statFreccette(S,per,k,cut),posti=[];
+  var mRe={},mCo={},mFr={};
+  Object.keys(re.by).forEach(function(q){mRe[q]=re.by[q].voti*100+re.by[q].rossi;});
+  Object.keys(co).forEach(function(q){mCo[q]=co[q].eur;});
+  Object.keys(fr).forEach(function(q){var pc=percFreccette(fr[q]);if(pc>=0)mFr[q]=Math.round(pc*1000)+1;});
+  [['Il più votato',posto(mRe,id)],['Consumi',posto(mCo,id)],['Freccette',posto(mFr,id)]].forEach(function(z){
+    if(z&&z[1])posti.push(h('span',{class:'posto'+(z[1].pos===1?' primo':'')},h('b',null,z[1].pos+'°'),' '+z[0]+' ',h('small',null,'su '+z[1].su)));});
+  out.push(h('section',{class:'cartella persona-top'},
+    h('div',{class:'persona-h'},ava(id,'grande'),h('div',{class:'cresce'},h('h2',{class:'titolo-p'},pName(id)),
+      h('p',{class:'aiuto'},x.nSerate?(x.nSerate===1?'1 serata':x.nSerate+' serate')+' al reparto':'Nessuna serata in questo periodo'))),
+    posti.length?h('div',{class:'posti'},posti):null,
+    medaglieDi(id)));
+  out=out.concat(periodoCl());
+  // presenza
+  out.push(h('section',{class:'cartella'},
+    h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Presenze'),h('span',{class:'timbro ok'},'Ultimi 6 mesi')),
+    graficoBarre(mesi.map(function(m){var n=m.x.nSerate||0;return {l:m.l,v:n,t:String(n)};})),
+    h('p',{class:'aiuto'},'Serate al reparto mese per mese: conta chi ha preso qualcosa, ha votato, ha giocato o ha portato giù i rifiuti.')));
+  // triage
+  var topS=piuAlti(x.sint,3);
+  out.push(h('section',{class:'cartella'},
+    h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Triage')),
+    h('div',{class:'numeri'},numero(String(x.punti),x.punti===1?'punto':'punti'),numero(String(x.rossi),x.rossi===1?'codice rosso':'codici rossi'),numero(x.votate?numIt(x.punti/x.votate,1):'0','punti a serata')),
+    h('div',{class:'podi'},[0,1,2].map(function(i){return h('span',{class:'podio-n p'+(i+1)},h('b',null,String(x.pos[i])),POSTI[i]);})),
+    h('span',{class:'etichetta piccola'},'Punti mese per mese'),
+    graficoBarre(mesi.map(function(m){var n=m.x.votiRic||0;return {l:m.l,v:n,t:String(n)};})),
+    topS.length?[h('span',{class:'etichetta piccola'},'Sintomi che riceve di più'),barreOriz(topS.map(function(z){return [z[0],z[1],z[1]+(z[1]===1?' volta':' volte')];}))]:null,
+    null));
+  // bar: lo vede anche l'ospite (scelta di Ciccio, 20/12/2026)
+  {
+    var prod=piuAlti(x.prod,5),pg=statPagatori(S,per,k,cut,Date.now())[id],deb=D.debt[id]||0;
+    out.push(h('section',{class:'cartella'},
+      h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Bar'),deb>0?h('span',{class:'timbro'},'Ticket '+eur(deb)):h('span',{class:'timbro ok'},'Niente ticket')),
+      h('div',{class:'numeri'},numero(eur(x.eur),'consumato'),numero(String(x.pz),x.pz===1?'pezzo':'pezzi'),numero(pg?(Math.round(pg.giorni*10)===0?'subito':numIt(pg.giorni,1)+' gg'):'—','per pagare')),
+      h('span',{class:'etichetta piccola'},'Euro mese per mese'),
+      graficoBarre(mesi.map(function(m){var n=m.x.eur||0;return {l:m.l,v:n,t:n?Math.round(n/100)+'€':''};})),
+      prod.length?[h('span',{class:'etichetta piccola'},'Cosa prende'),barreOriz(prod.map(function(z){return [z[0],z[1],String(z[1])];}))]:h('p',{class:'vuoto'},'Nessuna consumazione in questo periodo.')));
+  }
+  // freccette
+  if(x.gare||x.darts){
+    var avg=x.darts?x.pts/x.darts*3:0,pc=x.gare?Math.round(x.vinte/x.gare*100):0,ult=x.medie.slice(-12).map(function(z){return z.m;});
+    var avv=Object.keys(x.avv).map(function(q){return {q:q,a:x.avv[q]};}).sort(function(a,b){return b.a.g-a.a.g||(a.q<b.q?-1:1);}).slice(0,4);
+    out.push(h('section',{class:'cartella'},
+      h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Freccette')),
+      h('div',{class:'numeri'},numero(x.gare?pc+'%':'—','vittorie'),numero(x.vinte+'/'+x.gare,'partite vinte'),numero(x.darts?numIt(avg,1):'—','media')),
+      h('dl',{class:'scheda'},
+        x.best?[h('dt',null,'Turno migliore'),h('dd',null,String(x.best))]:null,
+        x.co?[h('dt',null,'Chiusura più alta'),h('dd',null,String(x.co))]:null,
+        x.c180?[h('dt',null,'Turni da 180'),h('dd',null,String(x.c180))]:null),
+      ult.length>1?[h('span',{class:'etichetta piccola'},'Media nelle ultime '+ult.length+' partite'),graficoLinea(ult,avg)]:null,
+      avv.length?[h('span',{class:'etichetta piccola'},'Testa a testa'),h('ul',{class:'testa-testa'},avv.map(function(z){
+        var a=z.a,w=a.v+a.p;
+        return h('li',null,ava(z.q,'sm'),h('span',{class:'cresce'},h('span',{class:'nome'},pName(z.q)),
+          h('span',{class:'tt-barra'},w?[h('i',{class:'vinte',style:'width:'+Math.round(a.v/w*100)+'%'}),h('i',{class:'perse',style:'width:'+Math.round(a.p/w*100)+'%'})]:null)),
+          h('span',{class:'importo'},a.v+'–'+a.p));}))]:null));
+  }
+  // faccende
+  if(x.rifiuti||x.pulizie)out.push(h('section',{class:'cartella'},
+    h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Faccende')),
+    h('div',{class:'numeri'},numero(String(x.rifiuti),'rifiuti portati'),numero(String(x.pulizie),'pulizie'))));
+  return out;
+}
+
 /* ---------- regole ---------- */
 function vRegole(){
   var ora=h('select',{class:'inp',id:'rg-ora'},[0,1,2,3,4,5,6,7,8,9,10,11,12].map(function(n){return h('option',{value:String(n)},n===0?'a mezzanotte':'alle '+n+':00 del mattino');}));
@@ -5131,7 +5302,7 @@ function vRegole(){
 
 var VIEWS={reparto:vReparto,farmacia:vFarmacia,ludoteca:vLudoteca,altro:vAltro,classifiche:vClassifiche,ticket:vMioTicket};
 var SUBS={freccette:vFreccette,cassa:vCassa,soldi:vSoldi,classifiche:vClassifiche,scorte:vScorte,listino:vListino,persone:vPersone,regole:vRegole,backup:vBackup,installa:vInstalla,
-  statistiche:function(){UI.cl='triage';return vClassifiche();},medaglie:function(){UI.cl='albo';return vClassifiche();},muro:vMuro,quota:vQuota,compleanni:vCompleanni,codici:vCodici};
+  statistiche:function(){UI.cl='triage';return vClassifiche();},persona:vPersona,medaglie:function(){UI.cl='albo';return vClassifiche();},muro:vMuro,quota:vQuota,compleanni:vCompleanni,codici:vCodici};
 var ADMIN_SUBS={listino:1,persone:1,regole:1,compleanni:1,codici:1};
 
 /* ---------- avvio ---------- */
