@@ -1235,3 +1235,85 @@ console.log('0.17.0: ultima apertura dell’app per persona');
   assert.deepStrictEqual(venditeDopo(S, 50, { coca: 1 }), {});
 }
 console.log('0.24.1: consumazioni segnate durante l’inventario');
+
+// 0.28.0: partite a set. Ogni leg è una partita normale con ms={id,n}; il set va a chi vince prima 3 leg.
+{
+  const { statoIncontro, normState: ns, statFreccette: sf } = pure('{statoIncontro,normState,statFreccette}');
+  // leg di 301 vinto da chi tira per primo: 5 turni da 60 e il 1 finale (l'altro tira fuori)
+  const legA = ['T20', 'M', 'M'];
+  const vintoDa = (primo) => {
+    const d = [];
+    for (let i = 0; i < 5; i++) d.push(...legA, 'M', 'M', 'M');
+    d.push('S1');
+    return d;
+  };
+  let t = 1000;
+  const leg = (players, extra) =>
+    Object.assign({ id: 'g' + t, t: t++, mode: '301', players, d: vintoDa(players[0]), end: 1, ms: { id: 'm1', n: 3 } }, extra || {});
+  const S = {
+    people: [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+    ],
+    products: [],
+    moves: [],
+    games: [],
+  };
+  // set 1: A vince 3 leg di fila (i leg li vince sempre chi comincia, quindi alterniamo a mano chi è primo)
+  S.games.push(leg(['a', 'b']), leg(['a', 'b']), leg(['a', 'b']));
+  let N = ns(JSON.parse(JSON.stringify(S)));
+  assert.deepStrictEqual(N.games[0].ms, { id: 'm1', n: 3 }, 'il legame all’incontro resta dopo la normalizzazione');
+  let I = statoIncontro(N, 'm1');
+  assert.deepStrictEqual(I.sets, { a: 1, b: 0 });
+  assert.deepStrictEqual(I.legs, { a: 0, b: 0 }, 'set chiuso: i leg ripartono da zero');
+  assert.strictEqual(I.set, 2);
+  assert.strictEqual(I.leg, 1);
+  assert.deepStrictEqual(I.prossimi, ['b', 'a'], 'il set 2 lo apre B');
+  assert.strictEqual(I.cur, null);
+  assert.strictEqual(I.win, null);
+  // set 2 e 3 a A: l'incontro finisce 3-0
+  for (let i = 0; i < 6; i++) S.games.push(leg(['a', 'b']));
+  S.games.push(leg(['a', 'b'])); // un leg dopo la fine non cambia niente
+  N = ns(JSON.parse(JSON.stringify(S)));
+  I = statoIncontro(N, 'm1');
+  assert.strictEqual(I.win, 'a');
+  assert.deepStrictEqual(I.sets, { a: 3, b: 0 });
+  assert.strictEqual(I.parz.length, 3);
+  assert.strictEqual(I.fatti, 9);
+  // in classifica ogni leg è una partita
+  const fr = sf(N, 'sempre', '9999-12-31', 6);
+  assert.strictEqual(fr.a.gare, 10);
+  assert.strictEqual(fr.a.vinte, 10);
+  // chi comincia: dentro il set gira a ogni leg
+  const S2 = { people: S.people, products: [], moves: [], games: [leg(['b', 'a'], { ms: { id: 'm2', n: 4 } })] };
+  I = statoIncontro(ns(JSON.parse(JSON.stringify(S2))), 'm2');
+  assert.deepStrictEqual(I.legs, { a: 0, b: 1 });
+  assert.deepStrictEqual(I.prossimi, ['a', 'b'], 'leg 2 del set 1: comincia l’altro');
+  assert.strictEqual(I.n, 4);
+  // leg in corso e abbandono
+  S2.games.push({ id: 'gx', t: t++, mode: '301', players: ['a', 'b'], d: ['T20'], end: 0, ms: { id: 'm2', n: 4 } });
+  let N2 = ns(JSON.parse(JSON.stringify(S2)));
+  assert.strictEqual(statoIncontro(N2, 'm2').cur.id, 'gx');
+  S2.games[1].ab = t++;
+  N2 = ns(JSON.parse(JSON.stringify(S2)));
+  assert.strictEqual(statoIncontro(N2, 'm2').ab, true);
+  assert.strictEqual(sf(N2, 'sempre', '9999-12-31', 6).b.vinte, 1, 'il leg chiuso prima dell’abbandono resta');
+  // leg annullato: esce dal conto; tutti annullati = incontro annullato
+  S2.games[0].x = { t: t++ };
+  assert.deepStrictEqual(statoIncontro(ns(JSON.parse(JSON.stringify(S2))), 'm2').legs, { a: 0, b: 0 });
+  S2.games[1].x = { t: t++ };
+  assert.strictEqual(statoIncontro(ns(JSON.parse(JSON.stringify(S2))), 'm2').x, true);
+  // dati strani: niente set per l'orologio, per chi gioca da solo o con n non previsto
+  const strani = ns({
+    people: [],
+    products: [],
+    moves: [],
+    games: [
+      { id: 'o', t: 1, mode: 'orologio', players: ['a', 'b'], d: [], ms: { id: 'z', n: 3 } },
+      { id: 's', t: 2, mode: '501', players: ['a'], d: [], ms: { id: 'z', n: 3 } },
+      { id: 'n', t: 3, mode: '501', players: ['a', 'b'], d: [], ms: { id: 'z', n: 7 } },
+    ],
+  });
+  assert.ok(strani.games.every((g) => !g.ms));
+}
+console.log('0.28.0: partite a set');
