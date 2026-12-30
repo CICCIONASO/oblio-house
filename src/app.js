@@ -2,7 +2,7 @@
 'use strict';
 
 /* ===================== PURE ===================== */
-var APP_V='0.27.0';
+var APP_V='0.28.0';
 var MODI={'501':'501','301':'301','orologio':'Giro dell’orologio'};
 /* votiMax: come si vota, 3 = podio (1°, 2°, 3°), 1 = un voto solo (fino alla 0.10 si poteva scegliere da 1 a 5); graffiGiorni: dopo quanti giorni un graffio è «vecchio» */
 var CFG0={voteCut:6,selfVote:true,puliziaGiorni:14,votiMax:3,graffiGiorni:30};
@@ -642,6 +642,34 @@ function playDarts(g){
   return {x01:x01,start:start,R:R,turns:turns,cur:cur,turn:turn,t0:turn.length?t0:(cp?(x01?R[cp].left:R[cp].tgt):0),win:win,ultimi:ultimi,used:used};
 }
 
+/* partite a set (dalla 0.28.0): ogni leg è una partita normale, con ms={id,n} che lo lega all'incontro.
+   Il set va a chi vince prima LEG_SET leg, l'incontro a chi vince prima n set. In classifica ogni leg conta come una partita.
+   Chi comincia gira a ogni leg; ogni set nuovo lo apre il giocatore dopo quello che ha aperto il set prima. */
+var LEG_SET=3,SET_N=[3,4];
+function statoIncontro(S,id){
+  var L=S.games.filter(function(g){return g.ms&&g.ms.id===id;});
+  if(!L.length)return null;
+  var P=L[0].players.slice(),n=L[0].ms.n,sets={},legs={},parz=[],win=null,ab=false,cur=null,ultimo=null,annullato=true;
+  P.forEach(function(p){sets[p]=0;legs[p]=0;});
+  var vivi=L.filter(function(g){return !g.x;}),fatti=0;
+  vivi.forEach(function(g){
+    annullato=false;ultimo=g;
+    if(g.ab){ab=true;return;}
+    var st=playDarts(g);
+    if(!st.win){if(!win)cur=g;return;}
+    if(win||legs[st.win]===undefined)return;
+    legs[st.win]++;fatti++;
+    if(legs[st.win]>=LEG_SET){
+      sets[st.win]++;parz.push(P.map(function(p){return legs[p];}));
+      P.forEach(function(p){legs[p]=0;});
+      if(sets[st.win]>=n)win=st.win;
+    }
+  });
+  var nset=parz.length,nleg=P.reduce(function(s,p){return s+legs[p];},0),k=(nset+nleg)%P.length;
+  return {id:id,n:n,P:P,sets:sets,legs:legs,parz:parz,win:win,ab:ab,x:annullato,cur:cur,ultimo:ultimo||L[L.length-1],
+    set:nset+(win?0:1),leg:nleg+1,fatti:fatti,mode:L[0].mode,t:L[0].t,
+    prossimi:P.slice(k).concat(P.slice(0,k))};
+}
 /* classifiche: tutte per serata (una consumazione alle 2 di notte conta nella sera prima) */
 function statRe(S,per,openKey){
   var ch=serateChiuse(S,openKey),by={},n=0;
@@ -1235,6 +1263,10 @@ function normState(raw){
     if(st.win)o.end=toInt(g.end)||o.t||1;
     if(g.ab)o.ab=toInt(g.ab);
     if(g.x)o.x={t:toInt(g.x.t)};
+    if(g.ms&&typeof g.ms==='object'&&o.mode!=='orologio'&&pl.length>1){
+      var mid=str(g.ms.id,40),mn=toInt(g.ms.n);
+      if(mid&&SET_N.indexOf(mn)>=0)o.ms={id:mid,n:mn};
+    }
     S.games.push(o);
   });
   S.games.sort(function(a,b){return a.t-b.t;});
@@ -1682,7 +1714,7 @@ function tally(n,max){
 
 /* ---------- stato ---------- */
 var S,D,storageOk=true,liveSheet=null,toastTimer=0,installEvt=null;
-var UI={tab:'reparto',sub:null,pos:{p:null,qty:{},extra:[]},filter:'tutto',limit:40,per:'mese',aperte:{},dart:{mode:'501',players:[],mol:1,vista:null}};
+var UI={tab:'reparto',sub:null,pos:{p:null,qty:{},extra:[]},filter:'tutto',limit:40,per:'mese',aperte:{},dart:{mode:'501',players:[],mol:1,vista:null,set:0}};
 /* Dalla 0.20.0 i dati grandi (stato, registro della sincronizzazione, copie di riserva) stanno in IndexedDB, che ha
    spazio per centinaia di MB; localStorage (circa 5 MB) tiene solo le cose piccole. All'avvio i dati grandi si leggono
    tutti in memoria (BIG.mem), così lsGet resta immediato; le scritture partono in coda, una transazione alla volta.
@@ -2638,7 +2670,7 @@ function vReparto(){
   var tot=people(true).reduce(function(s,p){return s+Math.max(0,D.debt[p.id]||0);},0),nDeb=people(true).filter(function(p){return (D.debt[p.id]||0)>0;}).length;
   var low=lowStock(),fac=statoFaccende(),P=previsione(S,D);
   var urgente=low.length>0||backupOld()||D.cash<0||fac.daFare;
-  var comp=prossimiCompleanni(S,today()).filter(function(c){return c.giorni>0&&c.giorni<=30;})[0],gioco=partitaAttiva();
+  var comp=prossimiCompleanni(S,today()).filter(function(c){return c.giorni>0&&c.giorni<=30;})[0],gioco=giocoInCorso();
   out.push(cardCompleanno());
   out.push(cardRiepilogo());
   // il bollettino: i quattro numeri che contano, a colpo d'occhio
@@ -2652,7 +2684,7 @@ function vReparto(){
       S.quote.length||D.fondo?tessera('Fondo quota',eur(D.fondo),D.fondo<0?'rosso':null,'a parte dalla cassa',function(){go('reparto','quota');},'t-fondo',D.fondo)
         :tessera('Scorte',low.length?low.length+' da prendere':'a posto',low.length?'rosso':null,'lista della spesa',function(){go('reparto','scorte');},'t-scorte')),
     gioco||comp?h('ul',{class:'bollettino-note'},
-      gioco?h('li',null,ic('bersaglio',16),h('button',{type:'button',class:'link',onclick:function(){apriFreccette();}},'Partita in corso: '+nomeModo(gioco.mode))):null,
+      gioco?h('li',null,ic('bersaglio',16),h('button',{type:'button',class:'link',onclick:function(){apriFreccette();}},'Partita in corso: '+nomeGioco(gioco))):null,
       comp?h('li',null,ic('torta',16),'Compleanno di '+pName(comp.p)+', '+dataBreve(comp.data)+(comp.giorni===1?' (domani)':' (tra '+comp.giorni+' giorni)')):null):null,
     h('div',{class:'azioni'},
       h('button',{class:'pill duo-rosa',type:'button',onclick:function(){go('farmacia');}},ic('bicchiere',20),'Segna consumazione'),
@@ -4254,6 +4286,24 @@ function vInstalla(){
 /* ---------- vista: Freccette ---------- */
 function nomeModo(m){return MODI[m]||m;}
 function partitaAttiva(){for(var i=S.games.length-1;i>=0;i--){var g=S.games[i];if(!g.x&&!g.ab&&!g.end)return g;}return null;}
+/* partite a set: l'incontro aspetta il prossimo leg (l'ultimo leg è finito, l'incontro no) */
+function incontroSospeso(){
+  var visti={};
+  for(var i=S.games.length-1;i>=0;i--){
+    var g=S.games[i];if(!g.ms||visti[g.ms.id])continue;visti[g.ms.id]=1;
+    var I=statoIncontro(S,g.ms.id);if(I&&!I.win&&!I.ab&&!I.x&&!I.cur)return I.ultimo;
+  }
+  return null;
+}
+function giocoInCorso(){return partitaAttiva()||incontroSospeso();}
+function nomeGioco(g){return nomeModo(g.mode)+(g.ms?' a '+g.ms.n+' set':'');}
+/* «PJ 2 · PESCE 1»: prima chi ne ha di più */
+function setTesto(I,o){return I.P.slice().sort(function(a,b){return o[b]-o[a];}).map(function(p){return pName(p)+' '+o[p];}).join(' · ');}
+function setCorto(I){
+  if(I.P.length!==2)return setTesto(I,I.sets);
+  var a=I.win||I.P.slice().sort(function(x,y){return I.sets[y]-I.sets[x];})[0],b=I.P[0]===a?I.P[1]:I.P[0];
+  return I.sets[a]+'-'+I.sets[b];
+}
 function media(r){return r.darts?numIt(r.pts/r.darts*3,1):'—';}
 function dartLabel(c,x01){
   if(c==='M')return x01===false?'mancato':'fuori';
@@ -4276,13 +4326,20 @@ function riassuntoGioc(st,p){
   return (r.tgt>20?'giro finito':'arrivato al '+r.tgt)+' · '+r.darts+(r.darts===1?' freccetta':' freccette');
 }
 function mescola(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=a[i];a[i]=a[j];a[j]=t;}}
-function nuovaPartita(mode,players){
+function nuovaPartita(mode,players,ms){
   var g={id:'g'+rid(),t:Date.now(),mode:mode,players:players.slice(0,8),d:[],end:0};
+  if(ms)g.ms={id:ms.id,n:ms.n};
   S.games.push(g);UI.dart.vista=g.id;UI.dart.mol=1;
   commit();window.scrollTo(0,0);
-  toast(nomeModo(mode)+': comincia '+pName(g.players[0])+'.');
+  if(ms){var I=statoIncontro(S,ms.id);toast('Set '+I.set+', leg '+I.leg+': comincia '+pName(g.players[0])+'.');}
+  else toast(nomeModo(mode)+': comincia '+pName(g.players[0])+'.');
 }
-function rivincita(g){nuovaPartita(g.mode,g.players.slice(1).concat(g.players.slice(0,1)));}
+function nuovoIncontro(mode,players,n){nuovaPartita(mode,players,{id:'m'+rid(),n:n});}
+function prossimoLeg(I){nuovaPartita(I.mode,I.prossimi,{id:I.id,n:I.n});}
+function rivincita(g){
+  if(g.ms){var I=statoIncontro(S,g.ms.id);nuovoIncontro(g.mode,I.P.slice(1).concat(I.P.slice(0,1)),g.ms.n);return;}
+  nuovaPartita(g.mode,g.players.slice(1).concat(g.players.slice(0,1)));
+}
 function lancia(g,c){
   if(g.end||g.ab||g.x||!DART_RE.test(c))return;
   var prima=playDarts(g).turns.length;
@@ -4291,7 +4348,12 @@ function lancia(g,c){
   var st=playDarts(g);
   if(st.win)g.end=Date.now();
   commit();
-  if(st.win){toast(pName(st.win)+(g.players.length>1?' chiude e vince!':' chiude!'));coriandoli();}
+  if(st.win&&g.ms){
+    var I=statoIncontro(S,g.ms.id),chiuso=I.P.every(function(p){return !I.legs[p];});
+    if(I.win){toast(pName(I.win)+' vince l’incontro '+setCorto(I)+'!');coriandoli();}
+    else toast(pName(st.win)+(chiuso?' vince il set '+I.parz.length+'!':' vince il leg.'));
+  }
+  else if(st.win){toast(pName(st.win)+(g.players.length>1?' chiude e vince!':' chiude!'));coriandoli();}
   else if(st.turns.length>prima){var t=st.turns[st.turns.length-1];if(t.bust)toast('Sballato! '+pName(t.p)+' resta a '+t.a+'.');}
 }
 function annullaFreccia(g){
@@ -4301,18 +4363,20 @@ function annullaFreccia(g){
 }
 /* Ludoteca: il voto della serata, le freccette, il muro */
 function vLudoteca(){
-  var g=partitaAttiva(),ult=S.games.filter(function(x){return !x.x&&!x.ab&&playDarts(x).win;}).slice(-1)[0];
+  var g=giocoInCorso(),ult=S.games.filter(function(x){return !x.x&&!x.ab&&playDarts(x).win;}).slice(-1)[0],uI=ult&&ult.ms?statoIncontro(S,ult.ms.id):null;
   return [h('h2',{class:'titolo'},'Ludoteca'),
     cardTriage(),
     h('section',{class:'cartella'},
       h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Freccette'),h('button',{class:'pill sm',type:'button',onclick:function(){UI.cl='freccette';go('ludoteca','classifiche');}},'Classifica')),
-      h('div',{class:'azioni'},h('button',{class:'pill duo-verde largo',type:'button','data-k':'apri-freccette',onclick:apriFreccette},g?'Riprendi la partita: '+nomeModo(g.mode):'Nuova partita')),
+      h('div',{class:'azioni'},h('button',{class:'pill duo-verde largo',type:'button','data-k':'apri-freccette',onclick:apriFreccette},g?'Riprendi la partita: '+nomeGioco(g):'Nuova partita')),
+      uI?h('p',{class:'aiuto'},'Ultima: '+nomeGioco(ult)+', '+(uI.win?'vince '+pName(uI.win)+' '+setCorto(uI):'set '+setTesto(uI,uI.sets))+'.'):
       ult?h('p',{class:'aiuto'},'Ultima: '+nomeModo(ult.mode)+', '+(ult.players.length>1?'vince '+pName(playDarts(ult).win)+' su '+nomiLista(ult.players.filter(function(p){return p!==playDarts(ult).win;})):'allenamento di '+pName(ult.players[0]))+'.'):null),
     cardMuroLudoteca()];
 }
 function vFreccette(){
   var g=partitaAttiva();
   if(!g&&UI.dart.vista)g=S.games.find(function(x){return x.id===UI.dart.vista&&!x.x&&!x.ab;})||null;
+  if(!g)g=incontroSospeso();
   return g?vPartita(g):vNuovaPartita();
 }
 function rigaPartita(g){
@@ -4323,6 +4387,25 @@ function rigaPartita(g){
     h('span',{class:'cresce'},h('span',{class:'nome'},nomeModo(g.mode)+' · '+esito),
       h('span',{class:'sotto'},dShort(serata(g.t,S.cfg.voteCut))+' '+hm(g.t)+' · '+g.players.map(pName).join(', '))),
     ic('avanti',20)));
+}
+function rigaIncontro(I){
+  var esito=I.x?'annullata':I.ab?'abbandonata':I.win?'vince '+pName(I.win)+' '+setCorto(I):'in corso, '+setCorto(I);
+  return h('li',null,h('button',{type:'button',class:'riga'+(I.x?' annullato':''),onclick:function(){openIncontro(I.id);}},
+    I.win&&!I.x&&!I.ab?ava(I.win,'sm'):h('span',{class:'ava sm vuota','aria-hidden':'true'}),
+    h('span',{class:'cresce'},h('span',{class:'nome'},nomeModo(I.mode)+' a '+I.n+' set · '+esito),
+      h('span',{class:'sotto'},dShort(serata(I.t,S.cfg.voteCut))+' '+hm(I.t)+' · '+I.P.map(pName).join(', ')+' · '+I.fatti+(I.fatti===1?' leg':' leg'))),
+    ic('avanti',20)));
+}
+/* le ultime partite: un incontro a set occupa una riga sola */
+function ultimePartite(n){
+  var out=[],visti={};
+  for(var i=S.games.length-1;i>=0&&out.length<n;i--){
+    var g=S.games[i];
+    if(!g.ms){out.push(rigaPartita(g));continue;}
+    if(visti[g.ms.id])continue;visti[g.ms.id]=1;
+    var I=statoIncontro(S,g.ms.id);if(I)out.push(rigaIncontro(I));
+  }
+  return out;
 }
 function vNuovaPartita(){
   var st=UI.dart,chi=people();
@@ -4337,10 +4420,14 @@ function vNuovaPartita(){
       onclick:function(){if(i>=0)st.players.splice(i,1);else if(st.players.length<8)st.players.push(p.id);render();}},
       i>=0?h('span',{class:'ordine'},String(i+1)):ava(p.id,'xs'),nomeP(p));
   }),ospite()?null:h('button',{type:'button',class:'chip piu',onclick:function(){openPerson(null,function(id){if(st.players.length<8)st.players.push(id);});}},'+ Visitatore'));
+  var aSet=st.mode!=='orologio'&&st.players.length>1;
+  var formati=h('div',{class:'chips'},[[0,'Partita secca']].concat(SET_N.map(function(n){return [n,n+' set'];})).map(function(x){
+    return h('button',{type:'button',class:'chip','data-k':'set-'+x[0],'aria-pressed':String((st.set||0)===x[0]),onclick:function(){st.set=x[0];render();}},x[1]);
+  }));
   var regola=st.mode==='orologio'
     ?'Dall’1 al 20 in ordine: conta solo il numero di turno. Il doppio fa avanzare di 2, il triplo di 3. Niente centro alla fine: vince chi supera il 20 per primo.'
     :'Si parte da '+st.mode+' e si scala. Chiusura libera: vince chi arriva a zero preciso, con qualsiasi settore. Chi va sotto zero è sballato: il turno non conta e torna al punteggio di prima.';
-  var recenti=S.games.slice(-8).reverse();
+  var recenti=ultimePartite(8);
   return [indietro(),h('h2',{class:'titolo'},'Freccette'),
     h('section',{class:'cartella'},
       h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Nuova partita')),
@@ -4348,13 +4435,15 @@ function vNuovaPartita(){
       h('p',{class:'aiuto'},regola),
       gruppo('Chi gioca, in ordine di tiro',gioc),
       st.players.length===1?h('p',{class:'aiuto'},'Da solo è allenamento: conta per la media, non per le vittorie.'):null,
+      aSet?gruppo('Formato',formati):null,
+      aSet&&st.set?h('p',{class:'aiuto'},'Vince chi arriva prima a '+st.set+' set. Un set va a chi vince prima '+LEG_SET+' leg. Chi comincia cambia a ogni leg. In classifica ogni leg conta come una partita.'):null,
       h('div',{class:'azioni'},
         h('button',{class:'pill',type:'button',disabled:st.players.length<2,onclick:function(){mescola(st.players);render();}},'Mescola'),
-        h('button',{class:'pill duo-verde',type:'button','data-k':'inizia',disabled:!st.players.length,onclick:function(){nuovaPartita(st.mode,st.players);}},'Inizia la partita'))),
+        h('button',{class:'pill duo-verde',type:'button','data-k':'inizia',disabled:!st.players.length,onclick:function(){if(aSet&&st.set)nuovoIncontro(st.mode,st.players,st.set);else nuovaPartita(st.mode,st.players);}},aSet&&st.set?'Inizia l’incontro':'Inizia la partita'))),
     h('section',{class:'cartella'},
       h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Ultime partite'),h('button',{class:'pill sm',type:'button',onclick:function(){UI.cl='freccette';go('ludoteca','classifiche');}},'Classifica')),
       h('div',{class:'riga-tratt'}),
-      recenti.length?h('ul',{class:'righe'},recenti.map(rigaPartita)):h('p',{class:'vuoto'},'Ancora nessuna partita. Il bersaglio aspetta.')),
+      recenti.length?h('ul',{class:'righe'},recenti):h('p',{class:'vuoto'},'Ancora nessuna partita. Il bersaglio aspetta.')),
     cardRecord()];
 }
 function barraTurno(g,st){
@@ -4410,19 +4499,48 @@ function cardFine(g,st){
       h('button',{class:'pill',type:'button',onclick:function(){UI.dart.vista=null;render();window.scrollTo(0,0);}},'Nuova partita')),
     h('div',{class:'azioni'},h('button',{class:'pill sm',type:'button',onclick:function(){annullaFreccia(g);}},'↶ Togli l’ultima freccetta')));
 }
+function cardLeg(g,st,I){
+  var chiuso=I.P.every(function(p){return !I.legs[p];});
+  return h('section',{class:'cartella'},
+    h('div',{class:'cart-h'},h('h3',{class:'etichetta'},chiuso?'Set '+I.parz.length+' finito':'Leg finito'),h('span',{class:'timbro ok'},'Set '+setCorto(I))),
+    h('div',{class:'vincitore'},ava(st.win,'grande'),h('span',{class:'cifrona'},pName(st.win)+(chiuso?' vince il set':' vince il leg'))),
+    h('dl',{class:'scheda'},
+      h('dt',null,'Set'),h('dd',null,setTesto(I,I.sets)),
+      chiuso?null:[h('dt',null,'Leg nel set '+I.set),h('dd',null,setTesto(I,I.legs))],
+      g.players.map(function(p){return [h('dt',null,pName(p)),h('dd',null,riassuntoGioc(st,p))];})),
+    h('p',{class:'aiuto'},'Il set '+I.set+', leg '+I.leg+' lo comincia '+pName(I.prossimi[0])+'.'),
+    h('div',{class:'azioni'},h('button',{class:'pill duo-verde largo',type:'button','data-k':'prossimo-leg',onclick:function(){prossimoLeg(I);}},'Prossimo leg')),
+    h('div',{class:'azioni'},h('button',{class:'pill sm',type:'button',onclick:function(){annullaFreccia(g);}},'↶ Togli l’ultima freccetta')));
+}
+function cardFineIncontro(g,st,I){
+  return h('section',{class:'cartella'},
+    h('div',{class:'cart-h'},h('h3',{class:'etichetta'},'Fine incontro'),h('span',{class:'timbro ok'},'Chiuso')),
+    h('div',{class:'vincitore'},ava(I.win,'grande'),h('span',{class:'cifrona'},pName(I.win)+' vince '+setCorto(I))),
+    h('dl',{class:'scheda'},I.parz.map(function(a,i){
+      var o={};I.P.forEach(function(p,j){o[p]=a[j];});
+      return [h('dt',null,'Set '+(i+1)),h('dd',null,setTesto(I,o))];
+    })),
+    h('p',{class:'aiuto'},I.fatti+' leg giocati: in classifica ognuno conta come una partita.'),
+    h('div',{class:'azioni'},
+      h('button',{class:'pill duo-verde',type:'button',onclick:function(){rivincita(g);}},'Rivincita'),
+      h('button',{class:'pill',type:'button',onclick:function(){UI.dart.vista=null;render();window.scrollTo(0,0);}},'Nuova partita')),
+    h('div',{class:'azioni'},h('button',{class:'pill sm',type:'button',onclick:function(){annullaFreccia(g);}},'↶ Togli l’ultima freccetta')));
+}
 function vPartita(g){
-  var st=playDarts(g),fin=!!st.win,out=[];
+  var st=playDarts(g),fin=!!st.win,out=[],I=g.ms?statoIncontro(S,g.ms.id):null,aperto=I&&!I.win;
   out.push(h('div',{class:'cart-h'},
-    h('h2',{class:'titolo'},nomeModo(g.mode)),
-    fin?null:h('button',{type:'button',class:'pill sm viola',onclick:function(){openAbbandona(g.id);}},'Abbandona')));
+    h('h2',{class:'titolo'},nomeGioco(g)),
+    !fin||aperto?h('button',{type:'button',class:'pill sm viola',onclick:function(){openAbbandona(g.id);}},'Abbandona'):null));
+  if(I&&!fin)out.push(h('p',{class:'nota-chiara','data-k':'set-leg'},'Set '+I.set+' · leg '+I.leg+' · primo a '+I.n+' set, ogni set a '+LEG_SET+' leg'));
   out.push(h('div',{class:'tabellone'+(g.players.length===1?' uno':g.players.length>2?' molti':'')},g.players.map(function(p,i){
     var r=st.R[p],att=!fin&&i===st.cur,vin=st.win===p,colpo=p===UI.dart.chi&&Date.now()-(UI.dart.appena||0)<700;
     return h('div',{class:'gioc'+(att?' attivo':'')+(vin?' vince':'')+(colpo?' colpo':'')},
       h('span',{class:'gioc-h'},ava(p,'xs'),h('span',{class:'gioc-n'},pName(p))),
       h('span',{class:'gioc-p','data-conta':st.x01?r.left:null,'data-ck':'gioc-'+g.id+'-'+p,'data-fmt':'n'},st.x01?String(r.left):(r.tgt>20?'Fatto':'al '+r.tgt)),
-      h('span',{class:'gioc-s'},vin?(g.players.length>1?'vince':'chiude'):att?'tocca a te':st.x01?'media '+media(r):r.darts+(r.darts===1?' freccetta':' freccette')));
+      h('span',{class:'gioc-s'},vin?(g.players.length>1?'vince':'chiude'):att?'tocca a te':st.x01?'media '+media(r):r.darts+(r.darts===1?' freccetta':' freccette')),
+      I?h('span',{class:'gioc-set'},'set '+I.sets[p]+' · leg '+I.legs[p]):null);
   })));
-  if(fin)out.push(cardFine(g,st));
+  if(fin)out.push(I?(I.win?cardFineIncontro(g,st,I):cardLeg(g,st,I)):cardFine(g,st));
   else{
     out.push(barraTurno(g,st));
     out.push(st.x01?tastieraX01(g):tastieraOrologio(g,st));
@@ -4433,6 +4551,17 @@ function vPartita(g){
 }
 function openAbbandona(id){
   var g=S.games.find(function(x){return x.id===id;});if(!g)return;
+  if(g.ms){
+    openSheet('Abbandonare l’incontro?',[
+      h('p',{class:'aiuto'},'L’incontro finisce qui. I leg già chiusi restano e contano in classifica; quello in corso no.'),
+      h('div',{class:'azioni'},
+        h('button',{class:'pill pericolo',type:'button',onclick:function(){
+          if(!playDarts(g).win)g.ab=Date.now();
+          else{var I=statoIncontro(S,g.ms.id);S.games.push({id:'g'+rid(),t:Date.now(),mode:g.mode,players:I.prossimi,d:[],end:0,ab:Date.now(),ms:{id:g.ms.id,n:g.ms.n}});}
+          UI.dart.vista=null;closeSheet();commit();toast('Incontro abbandonato.');}},'Sì, abbandona'),
+        h('button',{class:'pill',type:'button',onclick:closeSheet},'Continua a giocare'))]);
+    return;
+  }
   openSheet('Abbandonare la partita?',[
     h('p',{class:'aiuto'},g.d.length?'Resta nello storico come abbandonata e non conta nelle classifiche.':'Non è stata tirata nessuna freccetta: la partita viene cancellata.'),
     h('div',{class:'azioni'},
@@ -4440,6 +4569,35 @@ function openAbbandona(id){
         if(g.d.length)g.ab=Date.now();else S.games=S.games.filter(function(x){return x.id!==id;});
         UI.dart.vista=null;closeSheet();commit();toast('Partita abbandonata.');}},'Sì, abbandona'),
       h('button',{class:'pill',type:'button',onclick:closeSheet},'Continua a giocare'))]);
+}
+function openIncontro(id){
+  var chiedi=false;
+  var live=function(){
+    var I=statoIncontro(S,id);
+    if(!I)return [h('p',{class:'vuoto'},'Incontro non più presente.')];
+    var L=S.games.filter(function(g){return g.ms&&g.ms.id===id&&(I.x||!g.x)&&(g.d.length||!g.ab);});
+    var dl=h('dl',{class:'scheda'},
+      h('dt',null,'Quando'),h('dd',null,dLong(new Date(I.t))+', '+hm(I.t)),
+      h('dt',null,'Gioco'),h('dd',null,nomeModo(I.mode)+', primo a '+I.n+' set'),
+      h('dt',null,'Esito'),h('dd',{class:I.x||I.ab?'rosso':null},I.x?'Annullato':I.ab?'Abbandonato':I.win?'Vince '+pName(I.win)+' '+setCorto(I):'In corso'),
+      h('dt',null,'Set'),h('dd',null,setTesto(I,I.sets)),
+      I.parz.map(function(a,i){var o={};I.P.forEach(function(p,j){o[p]=a[j];});return [h('dt',null,'Set '+(i+1)),h('dd',null,setTesto(I,o))];}));
+    var legs=h('ol',{class:'turni'},L.map(function(g){
+      var st=playDarts(g);
+      return h('li',null,h('button',{type:'button',class:'link',onclick:function(){openPartita(g.id);}},
+        (g.x?'annullato':g.ab?'abbandonato':st.win?'vince '+pName(st.win):'in corso')+' · comincia '+pName(g.players[0])));
+    }));
+    var az;
+    if(I.x)az=h('div',{class:'azioni'},h('button',{class:'pill',type:'button',onclick:function(){S.games.forEach(function(g){if(g.ms&&g.ms.id===id)delete g.x;});commit();toast('Incontro ripristinato.');}},'Ripristina'));
+    else if(!I.win&&!I.ab)az=h('div',{class:'azioni'},h('button',{class:'pill duo-verde',type:'button',onclick:function(){UI.dart.vista=(I.cur||I.ultimo).id;closeSheet();apriFreccette();}},'Riprendi'));
+    else if(chiedi)az=[h('p',{class:'errore'},'Annullare l’incontro? Tutti i suoi leg escono dalle classifiche, ma si può ripristinare.'),
+      h('div',{class:'azioni'},
+        h('button',{class:'pill pericolo',type:'button',onclick:function(){var t=Date.now();S.games.forEach(function(g){if(g.ms&&g.ms.id===id&&!g.x)g.x={t:t};});chiedi=false;UI.dart.vista=null;commit();toast('Incontro annullato.');}},'Sì, annulla'),
+        h('button',{class:'pill',type:'button',onclick:function(){chiedi=false;refreshSheet();}},'No'))];
+    else az=h('div',{class:'azioni'},h('button',{class:'pill pericolo',type:'button',onclick:function(){chiedi=true;refreshSheet();}},'Annulla incontro'));
+    return [dl,h('div',{class:'riga-tratt'}),h('span',{class:'etichetta'},'Leg'),legs,h('div',{class:'riga-tratt'}),az];
+  };
+  openSheet('Incontro a set',live(),live);
 }
 function openPartita(id){
   var chiedi=false;
@@ -4449,7 +4607,7 @@ function openPartita(id){
     var st=playDarts(g);
     var dl=h('dl',{class:'scheda'},
       h('dt',null,'Quando'),h('dd',null,dLong(new Date(g.t))+', '+hm(g.t)),
-      h('dt',null,'Gioco'),h('dd',null,nomeModo(g.mode)),
+      h('dt',null,'Gioco'),h('dd',null,nomeGioco(g)+(g.ms?' (un leg)':'')),
       h('dt',null,'Esito'),h('dd',{class:g.x||g.ab?'rosso':null},g.x?'Annullata':g.ab?'Abbandonata':st.win?(g.players.length>1?'Vince '+pName(st.win):'Allenamento di '+pName(st.win)):'In corso'),
       g.players.map(function(p){return [h('dt',null,pName(p)),h('dd',null,riassuntoGioc(st,p))];}));
     var az;
@@ -5107,7 +5265,7 @@ function corpoFreccette(){
     return {id:id,a:pc>=0?Math.round(pc*1000):-1,b:x.gare,val:pc>=0?Math.round(pc*100)+'%':'—',
       sub:[x.gare?x.vinte+(x.vinte===1?' vinta su ':' vinte su ')+x.gare:'solo allenamento',pc<0&&x.gare?'poche partite: ne servono '+FRECCE_MIN:null,x.darts?'media '+numIt(avg,1):null,x.co?'chiusura migliore '+x.co:null,x.ultimo?'ultimo '+x.ultimo+(x.ultimo===1?' volta':' volte'):null].filter(Boolean).join(' · ')};}));
   return periodoCl().concat([
-    boardC('Freccette','Percentuale di vittorie sulle partite finite con almeno due giocatori. Si entra in classifica da '+FRECCE_MIN+' partite. La media è per tre freccette, solo 501 e 301.',iFr,'Nessuna partita finita in questo periodo.'),
+    boardC('Freccette','Percentuale di vittorie sulle partite finite con almeno due giocatori; negli incontri a set conta ogni leg. Si entra in classifica da '+FRECCE_MIN+' partite. La media è per tre freccette, solo 501 e 301.',iFr,'Nessuna partita finita in questo periodo.'),
     cardRecord()
   ],meseArgomento('freccette'));
 }

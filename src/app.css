@@ -257,6 +257,9 @@ body.in-gioco .toast{top:calc(10px + env(safe-area-inset-top,0px));bottom:auto}
 .gioc-s{font-size:11.5px;color:var(--lilla)}
 .gioc.attivo .gioc-s{color:var(--giallo);font-weight:600}
 .gioc.vince .gioc-s{color:var(--notte);font-weight:700}
+.gioc-set{font:700 11px/1.2 var(--f-etichetta);letter-spacing:.03em;text-transform:uppercase;color:var(--panna);opacity:.85}
+.gioc.vince .gioc-set{color:var(--notte)}
+.tabellone.molti .gioc-set{font-size:10px}
 .turno{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .turno-chi{flex:1 1 auto;min-width:0;font:700 16px/1.2 var(--f-etichetta);letter-spacing:.01em;color:var(--giallo);overflow-wrap:anywhere}
 .slots{display:flex;gap:6px}

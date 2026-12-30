@@ -999,6 +999,86 @@ const fail = (m) => {
     }
   }
 
+  // ---------- Freccette a set (0.28): 301 a 3 set, PJ vince ogni leg ----------
+  {
+    await tab('Ludoteca');
+    await page.click('[data-k="apri-freccette"]');
+    await page.waitForTimeout(80);
+    await page.click('[data-k="modo-301"]');
+    // i giocatori restano scelti dalla partita prima: si riparte da nessuno
+    for (const k of ['gioc-pesce', 'gioc-pj'])
+      if ((await page.getAttribute('[data-k="' + k + '"]', 'aria-pressed')) === 'true') await page.click('[data-k="' + k + '"]');
+    if (await page.$('[data-k="set-3"]')) fail('formato a set senza giocatori: non deve comparire');
+    await page.click('[data-k="gioc-pj"]');
+    await page.click('[data-k="gioc-pesce"]');
+    await page.click('[data-k="set-3"]');
+    if (!/Un set va a chi vince prima 3 leg/.test(await text('#view'))) fail('a set: manca la spiegazione del formato');
+    await shot('20b-freccette-formato-set', true);
+    await page.click('[data-k="inizia"]');
+    await page.waitForTimeout(80);
+    const tiri = async (cs) => {
+      for (const c of cs) {
+        if (c === 'M') await page.click('[data-k="n-0"]');
+        else {
+          if (c[0] === 'T') await page.click('[data-k="mol-3"]');
+          await page.click('[data-k="n-' + c.slice(1) + '"]');
+        }
+      }
+    };
+    const legPJ = async () => {
+      const chi = await text('.turno');
+      if (/Tocca a PJ/i.test(chi)) await tiri(['T20', 'T20', 'T20', 'M', 'M', 'M', 'T20', 'T20', 'S1']);
+      else await tiri(['M', 'M', 'M', 'T20', 'T20', 'T20', 'M', 'M', 'M', 'T20', 'T20', 'S1']);
+      await page.waitForTimeout(60);
+    };
+    if (!/Set 1 · leg 1/.test(await text('[data-k="set-leg"]'))) fail('a set: manca «Set 1 · leg 1»');
+    await legPJ();
+    if (!/PJ vince il leg/.test(await text('.vincitore'))) fail('a set: dopo il primo leg manca «PJ vince il leg»');
+    if (!/lo comincia PESCE/i.test(await text('#view'))) fail('a set: il leg 2 deve cominciarlo PESCE');
+    await shot('22b-leg-finito', true);
+    await overflow('leg finito');
+    await page.click('[data-k="prossimo-leg"]');
+    await page.waitForTimeout(80);
+    if (!/Tocca a PESCE/i.test(await text('.turno'))) fail('a set: nel leg 2 deve cominciare PESCE');
+    if (!/set 0 · leg 1/i.test(await page.textContent('.gioc:has-text("PJ")'))) fail('a set: sotto PJ manca «set 0 · leg 1»');
+    await shot('21b-incontro-in-corso');
+    await overflow('incontro in corso');
+    await legPJ();
+    await page.click('[data-k="prossimo-leg"]');
+    await page.waitForTimeout(60);
+    await legPJ();
+    if (!/PJ vince il set/.test(await text('.vincitore'))) fail('a set: dopo 3 leg PJ deve vincere il set');
+    await shot('22c-set-finito', true);
+    await page.click('[data-k="prossimo-leg"]');
+    await page.waitForTimeout(60);
+    if (!/Tocca a PESCE/i.test(await text('.turno'))) fail('a set: il set 2 lo apre PESCE');
+    // a metà, si va in Ludoteca e si riprende
+    await tab('Ludoteca');
+    if (!/Riprendi la partita: 301 a 3 set/.test(await text('#view'))) fail('a set: in Ludoteca manca «Riprendi la partita: 301 a 3 set»');
+    await page.click('[data-k="apri-freccette"]');
+    await page.waitForTimeout(80);
+    for (let i = 0; i < 6; i++) {
+      await legPJ();
+      if (await page.$('[data-k="prossimo-leg"]')) {
+        await page.click('[data-k="prossimo-leg"]');
+        await page.waitForTimeout(60);
+      }
+    }
+    if (!/PJ vince 3-0/.test(await text('.vincitore'))) fail('a set: alla fine «PJ vince 3-0», trovato ' + (await text('.vincitore')));
+    await shot('22d-incontro-finito', true);
+    await overflow('incontro finito');
+    await page.click('.pill:has-text("Nuova partita")');
+    await page.waitForTimeout(80);
+    const storico = await text('#view');
+    if (!/301 a 3 set · vince PJ 3-0/.test(storico)) fail('a set: lo storico deve avere una riga per l’incontro');
+    await page.click('.riga:has-text("a 3 set")');
+    await page.waitForTimeout(80);
+    if (!/Incontro a set/.test(await text('#foglio'))) fail('a set: manca la scheda dell’incontro');
+    await shot('24b-scheda-incontro', true);
+    await page.click('#foglio-x');
+    await page.waitForTimeout(60);
+  }
+
   // Backup: scarica, poi controlla che contenga voti e partite
   await tab('Altro');
   await page.click('[data-k="apri-backup"]');
@@ -1009,8 +1089,8 @@ const fail = (m) => {
   await dl.saveAs(bkPath);
   const bk = JSON.parse(fs.readFileSync(bkPath, 'utf8'));
   if (!bk.state || bk.state.moves.length < 10) fail('backup incompleto');
-  if (bk.state.votes.length !== 2 || bk.state.games.length !== 2)
-    fail('backup: attesi 2 voti e 2 partite, trovati ' + bk.state.votes.length + ' e ' + bk.state.games.length);
+  if (bk.state.votes.length !== 2 || bk.state.games.length !== 11)
+    fail('backup: attesi 2 voti e 11 partite (2 più 9 leg), trovati ' + bk.state.votes.length + ' e ' + bk.state.games.length);
   note(
     'backup: ' +
       bk.state.moves.length +
